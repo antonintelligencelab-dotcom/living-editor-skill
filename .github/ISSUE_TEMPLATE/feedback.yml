@@ -1,0 +1,27 @@
+name: Что получилось с вашим текстом
+description: Навык помог, испортил или пропустил
+body:
+  - type: textarea
+    id: before
+    attributes:
+      label: Что было
+      description: Исходный фрагмент. Личные данные и чужие письма уберите.
+    validations:
+      required: true
+  - type: textarea
+    id: after
+    attributes:
+      label: Что ответил навык
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: Что не так или что понравилось
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Где запускали
+      description: Claude Code, Codex или другое, и какая модель

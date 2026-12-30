@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 PAGE = "Википедия:Признаки сгенерированности текста"
-USER_AGENT = "LivingEditor/0.4.4 (Russian-language editorial quality; Wikimedia Action API)"
+USER_AGENT = "LivingEditor/0.4.5 (Russian-language editorial quality; Wikimedia Action API)"
 ENDPOINT = "https://ru.wikipedia.org/w/api.php"
 
 def extract_revision(payload: dict) -> dict:
@@ -118,7 +118,7 @@ def fetch_current_source(timeout: int = 12, now: datetime | None = None) -> dict
         "maxage":"0", "smaxage":"0",
     }
     req = Request(ENDPOINT + "?" + urlencode(params), headers={
-        "User-Agent": "LivingEditor/0.4.4 (Russian-language editorial quality; Wikimedia Action API)",
+        "User-Agent": "LivingEditor/0.4.5 (Russian-language editorial quality; Wikimedia Action API)",
         "Accept": "application/json",
     })
     with urlopen(req, timeout=timeout) as response:

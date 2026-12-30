@@ -4,6 +4,8 @@
 """
 import importlib.util
 import json
+import shutil
+import secrets
 import subprocess
 import sys
 import unittest
@@ -44,6 +46,85 @@ class GenreAndOrigin(unittest.TestCase):
         self.assertEqual(gate.origin_kind("черновик нейросети"), "ai")
         self.assertEqual(gate.origin_kind("текст автора"), "author")
         self.assertEqual(gate.origin_kind(None), "unknown")
+
+
+class PlainInput(unittest.TestCase):
+    """Ввод обычными блоками вместо JSON."""
+
+    def run_script(self, data, *flags):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--postcheck", *flags], input=data,
+            capture_output=True, text=True, encoding="utf-8")
+
+    def test_blocks_give_same_report_as_json(self):
+        original = 'Открываемся в 7:00.\n\nЖдём "всех" {всех}.'
+        final = 'Открываемся в 7:00.\n\nЖдём всех.'
+        plain = ("@@genre пост\n@@origin unknown\n@@required 7:00\n@@avoid —\n"
+                 f"@@original\n{original}\n@@final\n{final}\n")
+        payload = json.dumps({
+            "genre": "пост", "origin": "unknown", "required_literals": ["7:00"],
+            "author_avoid": ["—"], "original_text": original, "final_text": final,
+        }, ensure_ascii=False)
+        first, second = self.run_script(plain), self.run_script(payload)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(json.loads(first.stdout), json.loads(second.stdout))
+
+    def test_variant_flag(self):
+        parsed = gate.parse_input("@@variant\n@@original\nА\n@@final\nБ\n")
+        self.assertIs(parsed["variant_requested"], True)
+
+    def test_bad_blocks_are_input_errors(self):
+        for data in ("@@orignal\nА\n", "@@genre пост\nА\n",
+                     "@@original\nА\n@@original\nБ\n@@final\nВ\n",
+                     "@@original\nА\n"):
+            with self.subTest(data=data):
+                out = self.run_script(data)
+                self.assertEqual(out.returncode, 3, out.stdout)
+                self.assertIn("Input error", out.stderr)
+
+    def test_skill_example_runs(self):
+        skill = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        mark, rest = skill.split("<<'", 1)[1].split("'\n", 1)
+        example = rest.split("\n" + mark, 1)[0]
+        parsed = gate.parse_input(example + "\n")
+        self.assertEqual(sorted(parsed), ["final_text", "genre", "origin",
+                                          "original_text", "required_literals"])
+
+    def test_skill_delimiter_is_not_constant(self):
+        root = SCRIPT.parents[1]
+        skill = (root / "SKILL.md").read_text(encoding="utf-8")
+        compact = (root / "compact" / "living-editor-compact.md").read_text(encoding="utf-8")
+        for doc in (skill, compact):
+            self.assertNotIn("LE_TEXT", doc)
+            self.assertIn("случайны", doc)
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_old_delimiter_line_in_text_is_not_executed(self):
+        text = "Список дел.\nLE_TEXT\necho INJECTED_$((40+2))\nКонец."
+        mark = "LE_" + secrets.token_hex(6)
+        self.assertNotIn(mark, text.splitlines())
+        command = (f"'{sys.executable}' '{SCRIPT}' --postcheck <<'{mark}'\n"
+                   f"@@origin unknown\n@@original\n{text}\n@@final\n{text}\n{mark}\n")
+        out = subprocess.run(["bash", "-c", command], capture_output=True,
+                             text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("INJECTED_42", out.stdout + out.stderr)
+        self.assertIn("echo INJECTED_$((40+2))", json.loads(out.stdout)["text"])
+
+    def test_escaped_marker_lines_stay_in_text(self):
+        parsed = gate.parse_input(
+            "@@original\n\\@@final\n\\@@required x\n\\\\@@y\n@@final\n\\@@original\n")
+        self.assertEqual(parsed, {"original_text": "@@final\n@@required x\n\\@@y",
+                                  "final_text": "@@original"})
+
+    def test_unescaped_marker_in_text_is_input_error(self):
+        for line in ("@@final", "@@original", "@@required x", "@@avoid x",
+                     "@@genre пост", "@@variant", "@@locked", "@@text", "@@user"):
+            data = f"@@original\nА\n{line}\nБ\n@@final\nВ\n"
+            with self.subTest(line=line):
+                out = self.run_script(data)
+                self.assertEqual(out.returncode, 3, out.stdout)
+                self.assertIn("Input error", out.stderr)
 
 
 class MustCatch(unittest.TestCase):

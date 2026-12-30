@@ -625,6 +625,73 @@ def _postcheck(original_text: str, final_text: str, genre: str, origin: str | No
     return result
 
 
+_SECTIONS = {"@@original": "original_text", "@@final": "final_text", "@@text": "text"}
+_LISTS = {"@@required": "required_literals", "@@avoid": "author_avoid"}
+_FLAGS = {"@@variant": "variant_requested", "@@locked": "final_locked"}
+
+
+def parse_input(raw: str) -> Any:
+    """Read the payload as JSON or as plain ``@@`` blocks.
+
+    Plain blocks exist because a JSON heredoc is rejected by the shell checks of
+    some agents. A directive is a whole line that starts with ``@@``; the lines
+    after ``@@original``, ``@@final`` or ``@@text`` are the text itself.
+
+    A text line that starts with ``@@`` must be written with a backslash in
+    front (``\\@@``); exactly one backslash is removed. Once a block is open,
+    only another block marker may follow unescaped, so a marker hidden in
+    someone's text is an input error instead of silently replacing a field.
+    """
+    raw = raw.lstrip("\ufeff")
+    if not raw.lstrip().startswith("@@"):
+        return json.loads(raw)
+    payload: dict[str, Any] = {}
+    section: str | None = None
+    body: list[str] = []
+    opened = False
+
+    def close() -> None:
+        if section is not None:
+            payload[section] = "\n".join(body).strip("\n")
+
+    for line in raw.lstrip().splitlines():
+        if section is not None and re.match(r"\\+@@", line):
+            body.append(line[1:])
+            continue
+        if not line.startswith("@@"):
+            if section is None:
+                if line.strip():
+                    raise ValueError("Text outside @@original, @@final or @@text")
+                continue
+            body.append(line)
+            continue
+        close()
+        section, body = None, []
+        name, _, value = line.rstrip().partition(" ")
+        value = value.strip()
+        if name in _SECTIONS and not value:
+            section, opened = _SECTIONS[name], True
+            if section in payload:
+                raise ValueError("Repeated block: " + name
+                                 + ". In your own text write it as \\" + name)
+        elif opened:
+            raise ValueError("Line starting with @@ inside a text block; "
+                             "write it as \\@@: " + line)
+        elif name in ("@@genre", "@@origin") and value:
+            payload[name[2:]] = value
+        elif name in _LISTS and value:
+            payload.setdefault(_LISTS[name], []).append(value)
+        elif name in _FLAGS and not value:
+            payload[_FLAGS[name]] = True
+        else:
+            raise ValueError("Unknown or incomplete directive: " + line)
+    close()
+    if "text" in payload and ("original_text" in payload or "final_text" in payload):
+        raise ValueError("@@text cannot be combined with @@original or @@final; "
+                         "in your own text write it as \\@@text")
+    return payload
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fail-on-error", action="store_true",
@@ -637,7 +704,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="Explicitly supplied local JSON author profile; never auto-loaded.")
     args = parser.parse_args(argv)
     try:
-        payload = json.load(sys.stdin)
+        payload = parse_input(sys.stdin.read())
         if not isinstance(payload, dict):
             raise ValueError("JSON input must be an object")
         if args.author_profile is not None:
